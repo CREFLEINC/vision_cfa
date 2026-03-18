@@ -1,0 +1,13 @@
+#!/bin/bash
+
+sudo docker run \
+--rm \
+--name cfa-anomaly-detection-260310 \
+-d \
+-it \
+--runtime=nvidia \
+-e NVIDIA_VISIBLE_DEVICES=0 \
+-v /home/spiderman/working/deep_learning/dockers/cfa-anomaly-detection:/torch \
+-v /home/storage_disk3/datasets/handok/mixed-line2-260227-handok-ktp-release:/dataset \
+-v /usr:/usr \
+cfa-anomaly:latest

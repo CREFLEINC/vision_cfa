@@ -1,0 +1,74 @@
+#!/bin/bash
+# 호스트 터미널에서 실행하는 학습 스크립트
+# 이 스크립트는 도커 컨테이너를 1회성으로 생성해 학습을 수행한 뒤 자동으로 삭제합니다.
+
+set -e
+
+#====[ 호스트 경로 설정 ]=====================================================
+# 프로젝트 루트 (이 스크립트 위치 기준으로 자동 설정)
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 호스트 데이터셋 경로 (필요 시 수정)
+HOST_DATA_PATH="/home/storage_disk3/datasets/handok/mixed-line2-260227-handok-ktp-release"
+
+# 사용할 Docker 이미지 이름
+IMAGE_NAME="cfa-anomaly:latest"
+
+#====[ 컨테이너 내부 경로/파라미터 설정 ]=====================================
+DATA_PATH="/dataset/ktp.release-test"   # 컨테이너 내부 data_path
+SAVE_PATH="/torch/result"              # 컨테이너 내부 save_path
+
+# 백본/모델 로드 (비어 있으면 미사용)
+PRETRAINED_MODEL_PATH=                  # 처음 불러올 백본 .pth 경로 (컨테이너 경로 기준)
+CFA_MODEL_PATH=                         # 파인튜닝 시 불러올 CFA 모델 경로 (컨테이너 경로 기준)
+
+# 모델/학습 파라미터
+CNN="wrn50_2"               # res18, wrn50_2, effnet-b5, vgg19
+SIZE=256                    # 224 또는 256
+SAVE_MODEL_TYPE="total"    # dict 또는 total
+LOAD_MODEL_TYPE="total"    # dict 또는 total
+TRAIN_BATCH_SIZE=4
+TEST_BATCH_SIZE=1
+EPOCHS=100
+LR=0.001
+GAMMA_C=1
+GAMMA_D=1
+RD=false                    # bool
+
+# 로그 파일 이름 / 디렉터리 (모든 로그는 /torch/logs 하위에 저장)
+LOG_DIR="/torch/logs"
+LOG_NAME="train_$(date +%Y%m%d_%H%M%S).log"
+CONTAINER_NAME="cfa-train-$(date +%Y%m%d%H%M%S)"
+
+#====[ Docker 실행 ]==========================================================
+EXTRA_ARGS=()
+[[ -n "$PRETRAINED_MODEL_PATH" ]] && EXTRA_ARGS+=(--pretrained_model_path "$PRETRAINED_MODEL_PATH")
+[[ -n "$CFA_MODEL_PATH" ]]        && EXTRA_ARGS+=(--cfa_model_path "$CFA_MODEL_PATH")
+
+if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
+  EXTRA_STR=" ${EXTRA_ARGS[*]}"
+else
+  EXTRA_STR=""
+fi
+
+sudo docker run --rm \
+  --name "$CONTAINER_NAME" \
+  --runtime=nvidia \
+  -e NVIDIA_VISIBLE_DEVICES=0 \
+  -v "$PROJECT_ROOT":/torch \
+  -v "$HOST_DATA_PATH":/dataset \
+  "$IMAGE_NAME" \
+  bash -lc "cd /torch && mkdir -p '$SAVE_PATH' '$LOG_DIR' && python trainer_cfa.py \\
+    --data_path '$DATA_PATH' \\
+    --save_path '$SAVE_PATH' \\
+    --cnn '$CNN' \\
+    --size '$SIZE' \\
+    --save_model_type '$SAVE_MODEL_TYPE' \\
+    --load_model_type '$LOAD_MODEL_TYPE' \\
+    --Rd '$RD' \\
+    --gamma_c '$GAMMA_C' \\
+    --gamma_d '$GAMMA_D' \\
+    --train_batch_size '$TRAIN_BATCH_SIZE' \\
+    --test_batch_size '$TEST_BATCH_SIZE' \\
+    --lr '$LR' \\
+    --epochs '$EPOCHS'${EXTRA_STR} 2>&1 | tee '$LOG_DIR/$LOG_NAME'"

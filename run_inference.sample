@@ -1,0 +1,65 @@
+#!/bin/bash
+# 호스트 터미널에서 실행하는 추론 스크립트
+# 이 스크립트는 도커 컨테이너를 1회성으로 생성해 추론을 수행한 뒤 자동으로 삭제합니다.
+
+set -e
+
+#====[ 호스트 경로 설정 ]=====================================================
+# 프로젝트 루트 (이 스크립트 위치 기준으로 자동 설정)
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 호스트 데이터셋 경로 (필요 시 수정)
+HOST_DATA_PATH="/home/storage_disk3/datasets/handok/mixed-line2-260227-handok-ktp-release"
+
+# 사용할 Docker 이미지 이름
+IMAGE_NAME="cfa-anomaly:latest"
+
+#====[ 컨테이너 내부 경로/파라미터 설정 ]=====================================
+CONFIG_PATH="/torch/result/config.json"              # 학습 시 생성된 config.json 경로
+IMAGES_PATH1="/dataset/ktp.release/test/good"        # 정상 이미지 디렉터리
+IMAGES_PATH2="/dataset/ktp.release/test/bad"         # 불량 이미지 디렉터리
+IMAGES_SAVE_PATH="/torch/output"                     # 히트맵 및 결과 저장 경로
+
+SIZE=256                    # 224 또는 256
+VISUAL=true                 # true면 히트맵 PNG 저장, false면 수치만 계산
+TEST_BATCH_SIZE=1
+PATCH=1                     # 이미지 하나를 몇 개 patch로 볼지
+LABEL=bad                   # 통계 출력용 레이블
+
+# ONNX 경로를 직접 지정하고 싶을 때만 사용 (비워두면 config.json 값 사용)
+PRETRAINED_MODEL_PATH=      # 백본 ONNX 경로 (예: /torch/result/wrn50_2.onnx)
+CFA_MODEL_PATH=             # CFA ONNX 경로 (예: /torch/result/cfa.onnx)
+
+LOG_DIR="/torch/logs"
+LOG_NAME="inference_$(date +%Y%m%d_%H%M%S).log"
+CONTAINER_NAME="cfa-infer-$(date +%Y%m%d%H%M%S)"
+
+#====[ Docker 실행 ]==========================================================
+EXTRA_ARGS=()
+[[ -n "$PRETRAINED_MODEL_PATH" ]] && EXTRA_ARGS+=(--pretrained_model_path "$PRETRAINED_MODEL_PATH")
+[[ -n "$CFA_MODEL_PATH" ]]        && EXTRA_ARGS+=(--cfa_model_path "$CFA_MODEL_PATH")
+
+# EXTRA_ARGS가 비어 있으면 아무 것도 넘기지 않고, 있을 때만 문자열로 붙여서 전달
+if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
+  EXTRA_STR=" ${EXTRA_ARGS[*]}"
+else
+  EXTRA_STR=""
+fi
+
+sudo docker run --rm \
+  --name "$CONTAINER_NAME" \
+  --runtime=nvidia \
+  -e NVIDIA_VISIBLE_DEVICES=0 \
+  -v "$PROJECT_ROOT":/torch \
+  -v "$HOST_DATA_PATH":/dataset \
+  "$IMAGE_NAME" \
+  bash -lc "cd /torch && mkdir -p '$(dirname "$CONFIG_PATH")' '$IMAGES_SAVE_PATH' '$LOG_DIR' && python inference.py \\
+    --config_path '$CONFIG_PATH' \\
+    --images_save_path '$IMAGES_SAVE_PATH' \\
+    --size '$SIZE' \\
+    --visual '$VISUAL' \\
+    --test_batch_size '$TEST_BATCH_SIZE' \\
+    --patch '$PATCH' \\
+    --label '$LABEL' \\
+    --images_path1 '$IMAGES_PATH1' \\
+    --images_path2 '$IMAGES_PATH2'${EXTRA_STR} 2>&1 | tee '$LOG_DIR/$LOG_NAME'"
